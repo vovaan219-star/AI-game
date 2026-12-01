@@ -11,16 +11,46 @@ const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 // ---------- хранилище (в памяти + файл) ----------
 const board = new Map();
 try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')))) board.set(k, v); } catch (e) {}
-let saveT = null;
-function persist() {
-  clearTimeout(saveT);
-  saveT = setTimeout(() => {
-    const tmp = DATA_FILE + '.tmp';
-    try { fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(board))); fs.renameSync(tmp, DATA_FILE); } catch (e) { console.error('save error', e.message); }
-  }, 1500);
+// Постоянное хранилище в бесплатном Upstash Redis (иначе на бесплатных хостингах файлы стираются при каждом «засыпании»)
+const UP_URL = process.env.UPSTASH_URL || process.env.UPSTASH_REDIS_REST_URL || '';
+const UP_TOKEN = process.env.UPSTASH_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
+const UP_KEY = 'tapnyam:board';
+async function upCmd(cmd) {
+  const r = await fetch(UP_URL, { method: 'POST', headers: { Authorization: 'Bearer ' + UP_TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify(cmd), signal: AbortSignal.timeout(8000) });
+  if (!r.ok) throw new Error('upstash http ' + r.status);
+  return (await r.json()).result;
 }
-function flush() { try { fs.writeFileSync(DATA_FILE, JSON.stringify(Object.fromEntries(board))); } catch (e) {} process.exit(0); }
+function snapshot() {
+  if (board.size > 3000) { // защита от слишком большого значения: оставляем лучших
+    const keep = [...board.entries()].sort((a, b) => (b[1].c || 0) - (a[1].c || 0)).slice(0, 3000);
+    board.clear(); for (const [k, v] of keep) board.set(k, v);
+  }
+  return JSON.stringify(Object.fromEntries(board));
+}
+let saveT = null, saving = false, dirty = false;
+async function saveNow() {
+  if (saving) { dirty = true; return; }
+  saving = true; dirty = false;
+  const json = snapshot();
+  try { fs.writeFileSync(DATA_FILE + '.tmp', json); fs.renameSync(DATA_FILE + '.tmp', DATA_FILE); } catch (e) {}
+  if (UP_URL) { try { await upCmd(['SET', UP_KEY, json]); } catch (e) { console.error('upstash save error:', e.message); dirty = true; } }
+  saving = false;
+  if (dirty) { dirty = false; persist(); }
+}
+function persist() { clearTimeout(saveT); saveT = setTimeout(saveNow, UP_URL ? 6000 : 1500); }
+async function flush() {
+  clearTimeout(saveT);
+  const json = snapshot();
+  try { fs.writeFileSync(DATA_FILE, json); } catch (e) {}
+  if (UP_URL) { try { await upCmd(['SET', UP_KEY, json]); } catch (e) {} }
+  process.exit(0);
+}
 process.on('SIGINT', flush); process.on('SIGTERM', flush);
+async function loadRemote() {
+  if (!UP_URL) return;
+  try { const v = await upCmd(['GET', UP_KEY]); if (v) for (const [k, d] of Object.entries(JSON.parse(v))) board.set(k, d); console.log('Upstash: загружено игроков:', board.size); }
+  catch (e) { console.error('Upstash не загрузился:', e.message); }
+}
 
 // ---------- проверка пользователя Telegram ----------
 function verify(initData) {
@@ -36,9 +66,14 @@ function verify(initData) {
   if (!ad || Date.now() / 1000 - ad > 7 * 86400) return null;
   try { return 'tg' + JSON.parse(p.get('user')).id; } catch (e) { return null; }
 }
+let lastAuthLog = 0;
 function whoIs(initData, guest) {
   const u = verify(initData);
   if (u) return u;
+  if (Date.now() - lastAuthLog > 30000 && !(ALLOW_GUEST && guest)) {
+    lastAuthLog = Date.now();
+    console.log('AUTH FAIL:', !BOT_TOKEN ? 'BOT_TOKEN не задан на сервере' : !initData ? 'клиент не прислал initData (игра открыта не из Telegram?)' : 'подпись не совпала: BOT_TOKEN не от того бота, который открывает игру');
+  }
   if (ALLOW_GUEST && /^[a-z0-9]{6,20}$/.test(guest || '')) return 'g' + guest;
   return null;
 }
@@ -154,4 +189,4 @@ function scheduleBroadcast() {
   }, 250);
 }
 
-server.listen(PORT, () => console.log('ТапНям: http://localhost:' + PORT + (BOT_TOKEN ? '' : '  (BOT_TOKEN не задан' + (ALLOW_GUEST ? ', гости разрешены)' : ': без него никто не сможет сохранять)'))));
+loadRemote().then(() => server.listen(PORT, () => console.log('ТапНям: порт ' + PORT + (UP_URL ? ', хранилище: Upstash' : ', хранилище: файл (на бесплатных хостингах пропадёт при перезапуске!)') + (BOT_TOKEN ? '' : '  (BOT_TOKEN не задан' + (ALLOW_GUEST ? ', гости разрешены)' : ': без него никто не сможет сохранять)')))));

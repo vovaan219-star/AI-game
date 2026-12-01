@@ -24,15 +24,15 @@ window.TAPNYAM_SERVER="";
   }
   /* ---- клиент рейтинга: тот же интерфейс, что был у игры (collection/doc/onSnapshot), но через твой сервер ---- */
   if(window.claude)return;
-  var SERVER=(window.TAPNYAM_SERVER||(/^https?:/.test(location.protocol)?location.origin:"")).replace(/\/+$/,"");
+  var SERVER=(new URLSearchParams(location.search).get("server")||window.TAPNYAM_SERVER||(/^https?:/.test(location.protocol)?location.origin:"")).replace(/\/+$/,"");
   var guest;try{guest=localStorage.getItem("tapnyam_guest");if(!guest){guest=Math.random().toString(36).slice(2,12);localStorage.setItem("tapnyam_guest",guest)}}catch(e){guest=Math.random().toString(36).slice(2,12)}
   var tu=w&&w.initDataUnsafe&&w.initDataUnsafe.user,uid=(window.TGW&&tu)?"tg"+tu.id:"g"+guest,initData=window.TGW?w.initData:"";
   function mkDB(){
-    var ws=null,subs={},reqs={},seq=0,retry=0,timer=0;
+    var ws=null,subs={},reqs={},seq=0,retry=0,timer=0,state="connecting";
     var snap=function(docs){return{docs:docs.map(function(d){return{id:d.id,data:function(){return d.data}}}),metadata:{fromCache:false}}};
     var send=function(o){if(ws&&ws.readyState===1){ws.send(JSON.stringify(o));return true}return false};
     function fail(){
-      ws=null;
+      ws=null;state="offline";
       Object.keys(subs).forEach(function(k){try{subs[k].ecb&&subs[k].ecb({code:"offline"})}catch(e){}});
       Object.keys(reqs).forEach(function(k){var r=reqs[k];delete reqs[k];r.rej({code:"offline"})});
       clearTimeout(timer);timer=setTimeout(connect,Math.min(1000*Math.pow(2,retry++),15000));
@@ -41,11 +41,12 @@ window.TAPNYAM_SERVER="";
       if(ws)return;var s;
       try{s=new WebSocket(SERVER.replace(/^http/,"ws")+"/ws")}catch(e){fail();return}
       ws=s;
-      s.onopen=function(){retry=0;send({t:"auth",initData:initData,guest:guest});Object.keys(subs).forEach(function(k){send({t:"sub",id:+k,q:subs[k].q})})};
+      s.onopen=function(){retry=0;state="online";send({t:"auth",initData:initData,guest:guest});Object.keys(subs).forEach(function(k){send({t:"sub",id:+k,q:subs[k].q})})};
       s.onmessage=function(ev){var m;try{m=JSON.parse(ev.data)}catch(e){return}
         if(m.t==="snap"){var q=subs[m.id];if(q)q.cb(snap(m.docs))}
         else if(m.t==="res"||m.t==="ack"){var r=reqs[m.id];if(r){delete reqs[m.id];if(m.err)r.rej({code:m.err});else r.res(m.t==="res"?snap(m.docs||[]):true)}}
         else if(m.t==="err"&&m.id&&subs[m.id]&&subs[m.id].ecb)subs[m.id].ecb({code:m.err||"error"});
+        else if(m.t==="err"&&!m.id)state="auth";
       };
       s.onclose=function(){if(ws===s)fail()};
       s.onerror=function(){};
@@ -68,13 +69,13 @@ window.TAPNYAM_SERVER="";
       };
     }
     var db={
-      collection:function(n){return qb(n)},
+      status:function(){return state},collection:function(n){return qb(n)},
       doc:function(path){return{set:function(data){connect();return req({t:"set",path:path,data:data})}}},
       beacon:function(path,data){try{return navigator.sendBeacon(SERVER+"/api/set",new Blob([JSON.stringify({initData:initData,guest:guest,path:path,data:data})],{type:"text/plain"}))}catch(e){return false}}
     };
     connect();return db;
   }
-  var DBI=null;
+  var DBI=null;window.TAPNYAM_INFO={server:SERVER||"",tg:!!window.TGW};
   window.claude={use:function(n){
     if(n==="db"){if(!SERVER)return Promise.resolve(null);return Promise.resolve(DBI||(DBI=mkDB()))}
     if(n==="user")return Promise.resolve({id:function(){return Promise.resolve(uid)},can:function(){return Promise.resolve(true)}});
@@ -536,6 +537,12 @@ html,body{height:100dvh;overflow:hidden;overscroll-behavior:none;-webkit-user-se
 #app{height:100dvh;height:var(--tg-vh,100dvh)}
 #arena,#bstage{touch-action:none}
 input,textarea{-webkit-user-select:text;user-select:text}
+.csr{display:flex;align-items:center;gap:6px;padding:8px 0;border-top:1px solid rgba(255,255,255,.08)}
+.csr:first-child{border-top:0}
+.csr>span{flex:1;min-width:0;font-size:14px}
+.csr small{display:block;opacity:.65;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.csr button{flex:none;padding:6px 10px;font-size:13px;width:auto}
+.csn{font-size:12px;opacity:.65;padding:6px 0 2px}
 </style>
 </head>
 <body>
@@ -625,7 +632,7 @@ const ST=[
 {n:"Крутой Ням",at:180,a:"#a83a3a",b:"#4a1414",p:[]},
 {n:"Ням-демон",at:200,a:"#c0392b",b:"#4d0f0f",p:[]}
 ];
-const MAXL=200,MAXTP=1200,RBMIN=70,TAXFROM=3,TAXSEC=60,KEY="tapnyam3";
+const MAXL=200,MAXTP=1200,RBMIN=100,TAXFROM=3,TAXSEC=60,KEY="tapnyam3";
 let SET={vol:.6,mus:true,mvol:.4,mute:false,vib:true,vs:1,pal:"forest",calm:false,full:false};try{const _s=JSON.parse(localStorage.getItem("tapnyam_set")||"null");if(_s&&typeof _s==="object")SET=Object.assign(SET,_s)}catch(e){}
 const $=id=>document.getElementById(id);
 const BKEYS=["hold","en","rg","help","crit","mult","tax","off","crit2","combo","gold","turbo","rebdisc","factory","starx"];
@@ -640,35 +647,36 @@ const f1=n=>n<10?(Math.round(n*10)/10).toLocaleString("ru-RU"):fmt(n);
 const tpB=l=>l<80?Math.max(l+1,Math.round(Math.pow(1.13,l))):l<300?Math.round(17700*Math.pow(1.045,l-80)):Math.round(2.9e8*Math.pow(1.02,l-300));
 const tpC=l=>l<80?Math.round(10*Math.pow(1.18,l)):l<300?Math.round(5.4e6*Math.pow(1.05,l-80)):Math.round(2.5e11*Math.pow(1.0215,l-300));
 const baseTap=()=>tpB(S.tp);
-const M=()=>(1+(0.1+0.02*B.starx)*S.st)*(1+0.25*B.mult)*(1+Math.min(S.sk,30)*0.01)*(1+ab("earn")/100);
-const holdRate=()=>baseTap()*0.6*B.hold*(1+0.5*B.turbo)*(on("antitax")?2:1);
-const pps=()=>baseTap()*(0.1*B.help+B.factory)*(on("reactor")?10:1);
+const SB=()=>0.1+0.01*B.starx;
+const M=()=>(1+SB()*S.st)*(1+0.20*B.mult)*(1+Math.min(S.sk,30)*0.01)*(1+ab("earn")/100);
+const holdRate=()=>baseTap()*0.5*B.hold*(1+0.4*B.turbo)*(on("antitax")?2:1);
+const pps=()=>baseTap()*(0.08*B.help+0.8*B.factory)*(on("reactor")?10:1);
 const critMul=()=>(5+2*B.crit2)*(1+ab("crit")/100);
 const tpCost=()=>tpC(S.tp);
 const T100=100*Math.pow(99,2.8);
 const T=n=>n<=100?100*Math.pow(n-1,2.8):T100*Math.pow(1.085,n-100);
 const lvl=()=>S.tot<T100?Math.min(100,Math.floor(1+Math.pow(S.tot/100,1/2.8))):Math.min(MAXL,100+Math.floor(Math.log(S.tot/T100)/Math.log(1.085)));
-const gain=()=>lvl()>=RBMIN?Math.floor(Math.pow(lvl()/25,2)):0;
+const gain=()=>lvl()>=RBMIN?1:0;
 const rbcost=()=>2000000*Math.pow(3,S.rb)*(1-0.08*B.rebdisc);
 const taxRate=()=>Math.max(0.02,0.10-0.0075*B.tax-ab("tax")/100)*(on("pocket")?0.5:1);
 const emax=()=>B.hold?3+1.5*B.en:0;
 const stageOf=l=>{let s=0;ST.forEach((x,i)=>{if(l>=x.at)s=i});return s};
 const BF=[
-{id:"hold",n:"Заработок по удержанию",d:"Зажми Ням-Няма пальцем: конфеты капают, пока хватает энергии.",max:15,c:l=>Math.round(500*Math.pow(1.9,l)),e:l=>l?"+"+f1(baseTap()*0.6*l*(1+0.5*B.turbo)*M())+"/сек":"выключено"},
+{id:"hold",n:"Заработок по удержанию",d:"Зажми Ням-Няма пальцем: конфеты капают, пока хватает энергии.",max:15,c:l=>Math.round(500*Math.pow(1.9,l)),e:l=>l?"+"+f1(baseTap()*0.5*l*(1+0.4*B.turbo)*M())+"/сек":"выключено"},
 {id:"en",n:"Время удержания",d:"Больше энергии — дольше можно держать.",max:20,req:"hold",c:l=>Math.round(300*Math.pow(1.6,l)),e:l=>(3+1.5*l)+" сек"},
 {id:"rg",n:"Восстановление энергии",d:"Энергия возвращается быстрее.",max:12,req:"hold",c:l=>Math.round(400*Math.pow(1.7,l)),e:l=>(0.5+0.25*l)+" ед./сек"},
-{id:"help",n:"Помощники",d:"Приносят конфеты сами, даже когда ты не тапаешь.",max:30,c:l=>Math.round(150*Math.pow(1.45,l)),e:l=>"+"+f1(baseTap()*0.1*l*M())+"/сек"},
+{id:"help",n:"Помощники",d:"Приносят конфеты сами, даже когда ты не тапаешь.",max:30,c:l=>Math.round(150*Math.pow(1.45,l)),e:l=>"+"+f1(baseTap()*0.08*l*M())+"/сек"},
 {id:"crit",n:"Счастливый тап",d:"Шанс, что тап даст ×5.",max:10,c:l=>Math.round(250*Math.pow(1.8,l)),e:l=>l*3+"%"},
-{id:"mult",n:"Жирный Ням",d:"Увеличивает весь заработок.",max:20,c:l=>Math.round(2000*Math.pow(1.6,l)),e:l=>"+"+l*25+"%"},
+{id:"mult",n:"Жирный Ням",d:"Увеличивает весь заработок.",max:20,c:l=>Math.round(2000*Math.pow(1.6,l)),e:l=>"+"+l*20+"%"},
 {id:"tax",n:"Налоговый вычет",d:"Налог забирает меньше конфет.",max:10,c:l=>Math.round(3000*Math.pow(1.9,l)),e:l=>(10-0.75*l)+"%"},
 {id:"off",n:"Ням во сне",d:"Больше конфет, пока игра закрыта.",max:10,c:l=>Math.round(1000*Math.pow(1.8,l)),e:l=>(50+5*l)+"%"},
 {id:"crit2",n:"Мощный крит",d:"Счастливый тап даёт намного больше.",max:10,req:"crit",c:l=>Math.round(20000*Math.pow(2.3,l)),e:l=>"×"+(5+2*l)},
 {id:"combo",n:"Комбо",d:"Быстрые тапы подряд усиливают друг друга (до 40 тапов).",max:10,c:l=>Math.round(5000*Math.pow(2,l)),e:l=>"до +"+l*40+"%"},
 {id:"gold",n:"Золотая конфета",d:"Время от времени появляется на сцене: успей тапнуть!",max:10,c:l=>Math.round(8000*Math.pow(2.2,l)),e:l=>l?"бонус ×"+(30+10*l)+" тапов, раз в "+(70-5*l)+" сек":"нет"},
-{id:"turbo",n:"Турбо-удержание",d:"Удержание приносит больше.",max:8,req:"hold",c:l=>Math.round(1500000*Math.pow(2.5,l)),e:l=>"×"+(1+0.5*l)},
+{id:"turbo",n:"Турбо-удержание",d:"Удержание приносит больше.",max:8,req:"hold",c:l=>Math.round(1500000*Math.pow(2.5,l)),e:l=>"×"+(1+0.4*l)},
 {id:"rebdisc",n:"Скидка на перерождение",d:"Перерождение стоит дешевле (только в этом забеге).",max:5,c:l=>Math.round(500000*Math.pow(3.5,l)),e:l=>"−"+l*8+"%"},
-{id:"factory",n:"Ням-фабрика",d:"Мощный пассивный доход: в 10 раз сильнее одного помощника.",max:10,c:l=>Math.round(4000000*Math.pow(2.6,l)),e:l=>"+"+f1(baseTap()*l*M())+"/сек"},
-{id:"starx",n:"Звёздная пыль",d:"Каждая звезда перерождения даёт больше.",max:10,c:l=>Math.round(3000000*Math.pow(3,l)),e:l=>"+"+(10+2*l)+"% за ★"}
+{id:"factory",n:"Ням-фабрика",d:"Мощный пассивный доход: в 10 раз сильнее одного помощника.",max:10,c:l=>Math.round(4000000*Math.pow(2.6,l)),e:l=>"+"+f1(baseTap()*0.8*l*M())+"/сек"},
+{id:"starx",n:"Звёздная пыль",d:"Каждая звезда перерождения даёт больше.",max:10,c:l=>Math.round(3000000*Math.pow(3,l)),e:l=>"+"+(10+l)+"% за ★"}
 ];
 let cur=-1,saveT=0,taxAt=Date.now()+TAXSEC*1000,rbArm=0,lastLv=1,en=0,catOpen=false,hs=0,lx=0,ly=0,ht=0,hacc=0,combo=0,lastTap=0,goldEl=null,nextGold=0,lastPub=0;
 const P=new Set();
@@ -690,7 +698,7 @@ function render(){
   setT($("tv"),fmt(Math.max(1,baseTap()*M())));
   const pp=pps()*M();
   setT($("pps"),pp>0?"+"+f1(pp)+"/с":"");
-  setT($("stars"),"★ "+S.st+" (+"+S.st*10+"%)");
+  setT($("stars"),"★ "+S.st+" (+"+Math.round(S.st*SB()*100)+"%)");
   if(lv<MAXL){const lo=T(lv),hi=T(lv+1);$("lvf").style.width=Math.min(100,(S.tot-lo)/(hi-lo)*100)+"%";
     setT($("lvt"),"ещё "+fc(hi-S.tot))}
   else{$("lvf").style.width="100%";setT($("lvt"),"МАКС")}
@@ -722,7 +730,7 @@ $("arena").addEventListener("pointerdown",ev=>{if(ovOpen())return;
   if(cl){combo=now-lastTap<(on("combo2")?1400:700)?combo+1:1;cm=1+Math.min(combo,40)*0.01*cl*(on("combo2")?1.5:1);if(combo>=40)unlockA("combo40")}
   lastTap=now;S.ct.tap++;
   if(on("sugar")){cm*=1.25;if(S.ct.tap%5===0)cm*=2}
-  if(crit)vib(25);if(on("sboom"))cm*=4;sfx(crit?"crit":"tap",combo);
+  if(crit)vib(25);else vibTap();if(on("sboom"))cm*=4;sfx(crit?"crit":"tap",combo);
   const v=baseTap()*(crit?critMul():1)*cm;add(v);$("hint").style.display="none";
   const ch=$("ch");ch.classList.remove("hit");void ch.offsetWidth;ch.classList.add("hit");
   float(ev.clientX,ev.clientY,fmt(Math.max(1,v*M()))+(crit?"!":""),crit||cm>=2);
@@ -754,7 +762,7 @@ $("rb").addEventListener("click",()=>{
   if(S.c<rbcost()){render();return}
   S.st+=g;S.rb++;S.c=0;S.tot=0;S.tp=0;BKEYS.forEach(k=>B[k]=0);Object.keys(G).forEach(k=>G[k]=0);en=0;lastLv=1;if(S.leg){S.leg=false;S.tp=10;S.c=Math.round(100000*(1+S.st*0.5))}
   taxAt=Date.now()+TAXSEC*1000;$("hint").style.display="";cur=-1;render();save();
-  sfx("reb");banner("Перерождение! Заработок +"+S.st*10+"%");
+  sfx("reb");banner("Перерождение! Заработок +"+Math.round(S.st*SB()*100)+"%");
 });
 setInterval(()=>{
   const dt=0.1,ch=$("ch");
@@ -814,6 +822,15 @@ async function initDB(){
 }
 function pubData(now){return{name:S.nick,c:Math.floor(S.c),lv:lvl(),st:S.st,rb:S.rb,t:now,lg:S.lg,lk:S.lwk?S.lg+"-"+S.lwk:"",gk:S.gk,g:S.gk?+S.gk.split("-").pop():0,ws:Math.floor(S.ws),pgk:S.pgk,pws:Math.floor(S.pws)}}
 function pubTick(){}
+let pubMsg="",pubMsgT=0;
+function rkHint(c){return c==="auth"?"сервер не узнал тебя: BOT_TOKEN на сервере должен быть токеном именно этого бота":c==="rate"?"слишком часто, подожди минуту":c==="invalid"?"нужен непустой ник":c==="forbidden"?"нет доступа":"нет связи с сервером (он мог «уснуть», подожди минуту и повтори)"}
+async function pubNow(){
+  if(!(DB&&UID&&CANW&&S.nick))return;
+  const say=t=>{pubMsg=t;clearTimeout(pubMsgT);pubMsgT=setTimeout(()=>{pubMsg="";drawRank()},7000);drawRank()};
+  say("Сохраняю…");
+  try{await DB.doc("board/"+UID).set(pubData(Date.now()));say("Твой результат сохранён на сервере ✓")}
+  catch(e){say("Не удалось сохранить: "+rkHint(e&&e.code))}
+}
 let exitT=0;
 function pubExit(){
   if(window.NOSAVE)return;const n=Date.now();if(n-exitT<800)return;exitT=n;
@@ -823,7 +840,7 @@ function pubExit(){
 }
 function liveRows(){
   const o=rows.filter(r=>r.id!==UID);
-  if(UID&&CANW&&S.nick)o.push({id:UID,name:S.nick,c:Math.floor(S.c),lv:lvl(),st:S.st,rb:S.rb});
+  if(S.nick)o.push({id:UID||"me",me:true,name:S.nick,c:Math.floor(S.c),lv:lvl(),st:S.st,rb:S.rb});
   o.sort((a,b)=>(+b.c||0)-(+a.c||0));return o.slice(0,50);
 }
 function drawRank(){
@@ -833,25 +850,30 @@ function drawRank(){
   else if(!UID||!CANW)m="Режим просмотра: чтобы попасть в рейтинг, попроси автора дать тебе доступ «Может изменять».";
   else if(!S.nick)m="Введи ник, чтобы попасть в рейтинг.";
   else m="Рейтинг по конфетам. Список обновляется сам, твой результат уходит на сервер, когда ты выходишь из игры.";
-  if(rkErr==="timeout"&&!rkLoaded)m+=" Сервер пока не отвечает, данные могут быть устаревшими.";
-  else if(rkErr)m+=" Не удалось загрузить рейтинг ("+rkErr+").";
+  const st=DB&&DB.status?DB.status():"";
+  if(st==="auth")m+=" Проблема: "+rkHint("auth")+".";
+  else if(rkErr==="timeout"&&!rkLoaded)m+=" Сервер пока не отвечает, данные могут быть устаревшими.";
+  else if(rkErr)m+=" Не удалось загрузить рейтинг: "+rkHint(rkErr)+".";
+  if(pubMsg)m+=" "+pubMsg;
+  {const inf=window.TAPNYAM_INFO||{},stt={online:"подключён",offline:"нет связи",auth:"ошибка авторизации",connecting:"подключаюсь"}[st]||"—";
+   m+="\n[сервер: "+(inf.server||"не задан")+" · "+stt+" · игроков на сервере: "+rows.length+(inf.tg?"":" · открыто вне Telegram")+"]"}
   $("rs").textContent=m;
-  $("rn").style.display=(DB&&UID&&CANW)?"flex":"none";if(tab===2){drawLeague();return}
+  $("rn").style.display="flex";if(tab===2){drawLeague();return}
   const l=$("rl");l.textContent="";
   const L=liveRows();if(!L.length){l.textContent="Пока никого нет.";return}
   L.forEach((r,i)=>{
-    const d=document.createElement("div");d.className="lr"+(r.id===UID?" me":"");
+    const d=document.createElement("div");d.className="lr"+(r.id===UID||r.me?" me":"");
     const a=document.createElement("b");a.textContent=i+1;
     const n=document.createElement("span");n.className="n";n.textContent=String(r.name||"Безымянный").slice(0,14);
-    const s=document.createElement("small");const me=r.id===UID;s.textContent="ур. "+(me?lvl():(r.lv|0))+", ★"+(me?S.st:(r.st|0))+", "+fc(me?S.c:(+r.c||0));
+    const s=document.createElement("small");const me=r.id===UID||!!r.me;s.textContent="ур. "+(me?lvl():(r.lv|0))+", ★"+(me?S.st:(r.st|0))+", "+fc(me?S.c:(+r.c||0));
     d.append(a,n,s);l.appendChild(d);
   });
 }
-$("rkb").addEventListener("click",()=>{rkOpen=true;$("rk").classList.add("on");$("ni").value=S.nick;lastPub=0;pubTick(Date.now());drawRank()});
+$("rkb").addEventListener("click",()=>{rkOpen=true;$("rk").classList.add("on");$("ni").value=S.nick;lastPub=0;pubNow();drawRank()});
 $("rx").addEventListener("click",()=>{rkOpen=false;$("rk").classList.remove("on")});
 $("ns").addEventListener("click",()=>{
   const v=$("ni").value.trim().replace(/\s+/g," ").slice(0,14);if(!v)return;
-  S.nick=v;lastPubV="";lastPub=0;save();drawRank();pubTick(Date.now());
+  S.nick=v;lastPubV="";lastPub=0;save();drawRank();pubNow();
 });
 initDB();
 setInterval(()=>{if(rkOpen)drawRank()},1000);
@@ -999,10 +1021,10 @@ setInterval(streakCheck,30000);
 streakCheck();
 setTimeout(()=>{if(S.sd!==dayNum())openDaily()},2500);
 const IC2=n=>'<svg class="ic"><use href="#'+n+'"/></svg>';
-let AC=null,MG=null,MUG=null,MUTE=false,lastTapSnd=0;
+let AC=null,MG=null,MUG=null,CUG=null,CMG=null,MUTE=false,lastTapSnd=0;
 try{MUTE=localStorage.getItem("tapnyam_mute")==="1"}catch(e){}
-function au(){if(AC)return AC;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;AC=new C();MG=AC.createGain();MG.gain.value=SET.vol*0.8;const MF=AC.createBiquadFilter();MF.type="lowpass";MF.frequency.value=4600;MF.Q.value=0.3;const CP=AC.createDynamicsCompressor();CP.threshold.value=-18;CP.ratio.value=4;MUG=AC.createGain();MUG.gain.value=SET.mvol*0.5;MG.connect(MF);MUG.connect(MF);MF.connect(CP);CP.connect(AC.destination)}catch(e){AC=null}return AC}
-function unlock(){const a=au();if(a&&a.state!=="running")a.resume().then(musSync).catch(()=>{});else musSync()}
+function au(){if(AC)return AC;try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return null;AC=new C();MG=AC.createGain();MG.gain.value=SET.vol*0.8;const MF=AC.createBiquadFilter();MF.type="lowpass";MF.frequency.value=4600;MF.Q.value=0.3;const CP=AC.createDynamicsCompressor();CP.threshold.value=-18;CP.ratio.value=4;MUG=AC.createGain();MUG.gain.value=SET.mvol*0.5;MG.connect(MF);MUG.connect(MF);MF.connect(CP);CUG=AC.createGain();CUG.gain.value=SET.vol*0.8;CMG=AC.createGain();CMG.gain.value=SET.mvol;CUG.connect(CP);CMG.connect(CP);CP.connect(AC.destination);setTimeout(cusDecode,0)}catch(e){AC=null}return AC}
+function unlock(){silentAudio();const a=au();if(a&&a.state!=="running")a.resume().then(musSync).catch(()=>{});else musSync()}
 ["pointerdown","touchend","click"].forEach(n=>window.addEventListener(n,unlock,{passive:true}));
 function tn(f,t,d,ty,v,f2){const a=AC,o=a.createOscillator(),g=a.createGain();o.type=ty||"sine";o.frequency.setValueAtTime(f,t);if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+d);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v,t+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+d);o.connect(g);g.connect(MG);o.start(t);o.stop(t+d+0.03)}
 function nz(t,d,v,fc){const a=AC,n=Math.floor(a.sampleRate*d),b=a.createBuffer(1,n,a.sampleRate),x=b.getChannelData(0);for(let i=0;i<n;i++)x[i]=(Math.random()*2-1)*(1-i/n);const s=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain();s.buffer=b;f.type="lowpass";f.frequency.value=fc;g.gain.value=v;s.connect(f);f.connect(g);g.connect(MG);s.start(t)}
@@ -1013,8 +1035,101 @@ function horn(f,t,d,v,f2){const a=AC,g=a.createGain(),fl=a.createBiquadFilter();
 function kick(t,v){tn(120*(1+Math.random()*.15-.075),t,.24,"sine",v*.8,48);nz(t,.012,v*.2,1200)}
 function whoosh(t,d,v,fa,fb){const a=AC,n=Math.floor(a.sampleRate*d),b=a.createBuffer(1,n,a.sampleRate),x=b.getChannelData(0);for(let i=0;i<n;i++)x[i]=(Math.random()*2-1)*Math.sin(Math.PI*i/n);const s=a.createBufferSource(),f=a.createBiquadFilter(),g=a.createGain();s.buffer=b;f.type="bandpass";f.Q.value=.6;f.frequency.setValueAtTime(fa,t);f.frequency.exponentialRampToValueAtTime(fb,t+d);g.gain.value=v;s.connect(f);f.connect(g);g.connect(MG);s.start(t)}
 let HS=null;
+// ---------- звук при выключенном беззвучном режиме / звонке ----------
+let SIL=null;
+function silentAudio(){
+  try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(e){}
+  if(SIL){if(SIL.paused&&!document.hidden)SIL.play().catch(()=>{});return}
+  try{
+    const n=4000,b=new Uint8Array(44+n),dv=new DataView(b.buffer),w=(o,t)=>{for(let i=0;i<t.length;i++)b[o+i]=t.charCodeAt(i)};
+    w(0,"RIFF");dv.setUint32(4,36+n,true);w(8,"WAVEfmt ");dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,8000,true);dv.setUint32(28,8000,true);dv.setUint16(32,1,true);dv.setUint16(34,8,true);w(36,"data");dv.setUint32(40,n,true);b.fill(128,44);
+    const a=new Audio(URL.createObjectURL(new Blob([b],{type:"audio/wav"})));a.loop=true;a.setAttribute("playsinline","");a.preload="auto";SIL=a;a.play().catch(()=>{});
+  }catch(e){}
+}
+try{if(navigator.audioSession)navigator.audioSession.type="playback"}catch(e){}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){if(SIL)SIL.pause()}
+  else{if(SIL)SIL.play().catch(()=>{});if(AC&&AC.state!=="running")AC.resume().catch(()=>{})}
+});
+// ---------- свои звуки (хранятся на устройстве в IndexedDB) ----------
+const CSC=[
+ {id:"tap",n:"Тап",keys:["tap"],max:3},
+ {id:"crit",n:"Критический тап",keys:["crit","bcrit"],max:3},
+ {id:"hold",n:"Удержание (играет по кругу)",keys:[],max:3},
+ {id:"buy",n:"Покупки и улучшения",keys:["buy","upg"],max:3},
+ {id:"reward",n:"Награды и достижения",keys:["gold","claim","ach","win","up","reb","sparkle"],max:4},
+ {id:"ui",n:"Кнопки и меню",keys:["ui","tog","close","tick"],max:3},
+ {id:"hit",n:"Бой с боссом и налог",keys:["hit","bhurt","stun","shield","boom","act","lose","tax"],max:4},
+ {id:"music",n:"Фоновая музыка",keys:[],max:12}
+];
+const CCAT={};CSC.forEach(c=>c.keys.forEach(k=>CCAT[k]=c.id));
+const CUS={},CUN={},CURAW={};let CM=null,HC=null,csMsg={},csTarget="";
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open("tapnyam_snd",1);r.onupgradeneeded=()=>r.result.createObjectStore("s");r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+async function idbDo(mode,fn){const d=await idb();return new Promise((res,rej)=>{const t=d.transaction("s",mode),q=fn(t.objectStore("s"));t.oncomplete=()=>{d.close();res(q&&q.result)};t.onerror=()=>{d.close();rej(t.error)}})}
+async function cusInit(){
+  try{for(const c of CSC){const r=await idbDo("readonly",st=>st.get(c.id));if(r&&r.buf){CUN[c.id]=r.name||"свой файл";CURAW[c.id]=r.buf}}}catch(e){}
+  if(AC)cusDecode();csDraw();
+}
+async function cusDecode(){
+  if(!AC)return;
+  for(const id of Object.keys(CURAW)){if(CUS[id])continue;try{CUS[id]=await AC.decodeAudioData(CURAW[id].slice(0))}catch(e){delete CUN[id];delete CURAW[id];idbDo("readwrite",st=>st.delete(id)).catch(()=>{})}}
+  musStop();musSync();csDraw();
+}
+function playCus(id,vol){const a=AC,b=CUS[id];if(!a||!b||!CUG)return;const s=a.createBufferSource(),g=a.createGain();s.buffer=b;g.gain.value=vol==null?1:vol;s.connect(g);g.connect(CUG);s.start()}
+function holdCus(on){const a=AC;
+  if(on&&CUS.hold&&a&&CUG&&!MUTE&&a.state==="running"){if(!HC){const s=a.createBufferSource(),g=a.createGain();s.buffer=CUS.hold;s.loop=true;s.connect(g);g.connect(CUG);s.start();HC={s,g}}}
+  else if(HC){const h=HC;HC=null;try{h.g.gain.setTargetAtTime(0,a.currentTime,.05)}catch(e){}setTimeout(()=>{try{h.s.stop()}catch(e){}},300)}}
+function customMusic(){if(CM||!CUS.music||!AC||!CMG)return;const s=AC.createBufferSource();s.buffer=CUS.music;s.loop=true;s.connect(CMG);s.start();CM=s}
+async function cusSet(id,file){
+  const c=CSC.find(x=>x.id===id);if(!c||!file)return;
+  const say=t=>{csMsg[id]=t;csDraw();setTimeout(()=>{if(csMsg[id]===t){delete csMsg[id];csDraw()}},4000)};
+  if(file.size>c.max*1048576)return say("Файл больше "+c.max+" МБ");
+  try{
+    const a=au();if(!a)return say("Звук недоступен");if(a.state!=="running")await a.resume().catch(()=>{});
+    const buf=await file.arrayBuffer(),dec=await a.decodeAudioData(buf.slice(0));
+    if(id!=="music"&&dec.duration>8)return say("Звук длиннее 8 секунд");
+    await idbDo("readwrite",st=>st.put({name:String(file.name).slice(0,60),buf},id));
+    CUS[id]=dec;CUN[id]=String(file.name).slice(0,60);CURAW[id]=buf;
+    if(id==="music"){musStop();musSync()}
+    if(id==="hold")holdCus(false);
+    say("Готово: теперь играет твой звук");if(id!=="music"&&id!=="hold")playCus(id)
+  }catch(e){say("Не удалось прочитать файл (лучше mp3, m4a или wav)")}
+}
+async function cusReset(id){
+  try{await idbDo("readwrite",st=>st.delete(id))}catch(e){}
+  delete CUS[id];delete CUN[id];delete CURAW[id];
+  if(id==="music"){musStop();musSync()}if(id==="hold")holdCus(false);
+  csDraw();
+}
+function csDraw(){
+  const box=document.getElementById("cs");if(!box)return;box.textContent="";
+  CSC.forEach(c=>{
+    const r=document.createElement("div");r.className="csr";
+    const sp=document.createElement("span");sp.textContent=c.n;
+    const sm=document.createElement("small");sm.textContent=csMsg[c.id]||(CUN[c.id]?"Свой: "+CUN[c.id]:"Стандартный");sp.appendChild(sm);r.appendChild(sp);
+    const mk=(a,t)=>{const b=document.createElement("button");b.type="button";b.className="alt";b.dataset.a=a;b.dataset.id=c.id;b.textContent=t;r.appendChild(b)};
+    mk("test","▶");mk("up","Загрузить");if(CUN[c.id])mk("reset","Сбросить");
+    box.appendChild(r);
+  });
+}
+(function(){
+  const f=document.createElement("input");f.type="file";f.id="csf";f.accept="audio/*";f.style.display="none";document.body.appendChild(f);
+  f.addEventListener("change",()=>{const fl=f.files&&f.files[0];f.value="";if(fl)cusSet(csTarget,fl)});
+  document.addEventListener("click",e=>{
+    const b=e.target.closest&&e.target.closest("#cs button");if(!b)return;
+    const id=b.dataset.id,a=b.dataset.a;
+    if(a==="up"){csTarget=id;f.click()}
+    else if(a==="reset")cusReset(id);
+    else if(a==="test"){unlock();
+      if(id==="music"){if(!CUN.music){csMsg.music="Стандартная музыка играет на фоне";csDraw();return}playCus("music");return}
+      if(id==="hold"){if(CUS.hold){holdCus(true);setTimeout(()=>holdCus(false),900)}else{const a0=au();if(a0)for(let i=0;i<5;i++)setTimeout(()=>pluck(PNT[[0,2,1,3,2][i]],a0.currentTime,.18,.085),i*95)}return}
+      const k=CSC.find(x=>x.id===id).keys[0];sfx(k,1)}
+  });
+})();
+cusInit();
 let lastHoldSnd=0,holdStep=0;
 function holdSnd(on,p){
+  if(CUN.hold){holdCus(on);return}
   const a=AC;if(!a||!MG||MUTE||a.state!=="running"||!on){if(!on)holdStep=0;return}
   const n=performance.now();if(n-lastHoldSnd<95)return;lastHoldSnd=n;
   const t=a.currentTime,seq=[0,2,1,3,2,4,3,2],f=PNT[seq[holdStep++%seq.length]]*(1+(Math.random()*.01-.005));
@@ -1033,6 +1148,7 @@ function mPad(f,t,d,v,bus){const a=AC,g=a.createGain(),lp=a.createBiquadFilter()
 function mNote(f,t,d,v,bus){const a=AC,g=a.createGain(),o=a.createOscillator(),o2=a.createOscillator(),g2=a.createGain();o.type="sine";o2.type="sine";o.frequency.value=f;o2.frequency.value=f*2;
   g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(v,t+.02);g.gain.exponentialRampToValueAtTime(0.0001,t+d);g2.gain.value=.25;o.connect(g);o2.connect(g2);g2.connect(g);g.connect(bus);o.start(t);o2.start(t);o.stop(t+d+.05);o2.stop(t+d+.05)}
 function musStart(){
+  if(CUN.music){customMusic();return}
   const a=AC;if(!a||!MUG||MUS)return;
   const bus=a.createGain(),dl=a.createDelay(1),fb=a.createGain(),dlp=a.createBiquadFilter();
   dl.delayTime.value=.45;fb.gain.value=.4;dlp.type="lowpass";dlp.frequency.value=1600;
@@ -1048,6 +1164,7 @@ function musStart(){
   tick();M.iv=setInterval(tick,400);
 }
 function musStop(){
+  if(CM){try{CM.stop()}catch(e){}CM=null}
   const M=MUS;if(!M)return;MUS=null;clearInterval(M.iv);
   try{const t=AC.currentTime;M.bus.gain.cancelScheduledValues(t);M.bus.gain.setTargetAtTime(0.0001,t,.25);setTimeout(()=>{try{M.bus.disconnect()}catch(e){}},1500)}catch(e){}
 }
@@ -1060,7 +1177,8 @@ const REACT={up:"hop",ach:"hop",win:"hop",claim:"hop",reb:"hop",crit:"hop",upg:"
 let reactT=0;function reactOn(k){const c=REACT[k];if(!c)return;const ch=document.getElementById("ch");if(!ch||ch.classList.contains("holdfx"))return;
   clearTimeout(reactT);ch.classList.remove("hop","hurt");void ch.offsetWidth;ch.classList.add(c);reactT=setTimeout(()=>ch.classList.remove("hop","hurt"),600)}
 function sfx(k,x){
-  reactOn(k);if(MUTE)return;const a=au();if(!a||a.state!=="running")return;const t=a.currentTime;
+  reactOn(k);if(MUTE)return;
+  {const cc=CCAT[k];if(cc&&CUN[cc]){if(CUS[cc]&&AC&&AC.state==="running"){if(k==="tap"){const n=performance.now();if(n-lastTapSnd<40)return;lastTapSnd=n}playCus(cc)}else if(AC&&AC.state!=="running")AC.resume().catch(()=>{});return}}const a=au();if(!a||a.state!=="running")return;const t=a.currentTime;
   try{switch(k){
     case"tap":{const n=performance.now();if(n-lastTapSnd<55)return;lastTapSnd=n;
       const i=(x|0)>1?((x|0)%PNT.length):Math.floor(Math.random()*5),f=PNT[i]*(1+(Math.random()*.01-.005));
@@ -1308,7 +1426,18 @@ setInterval(rivalTick,1500);
 $("rv").addEventListener("click",()=>$("rkb").click());
 let stepMode=1,vt=0,ST0="",rsArm=0,lastTick=0;
 const VS=[.6,1,1.6];
-function vib(p){if(!SET.vib)return;const hf=window.TGW&&TGW.HapticFeedback;if(hf){try{const m=Array.isArray(p)?p.reduce((a,b)=>a+b,0):p;hf.impactOccurred(m>=40?"heavy":m>=20?"medium":"light");return}catch(e){}}if(!navigator.vibrate)return;try{navigator.vibrate(Array.isArray(p)?p.map(x=>Math.round(x*VS[SET.vs])):Math.round(p*VS[SET.vs]))}catch(e){}}
+const IOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+let hapT=0,tapHapT=0;
+function iosTick(){try{let l=document.getElementById("hapl");if(!l){l=document.createElement("label");l.id="hapl";l.setAttribute("aria-hidden","true");l.style.cssText="position:fixed;left:-99px;top:-99px;opacity:0;pointer-events:none";const i=document.createElement("input");i.type="checkbox";i.setAttribute("switch","");l.appendChild(i);document.body.appendChild(l)}l.click()}catch(e){}}
+function vib(p){
+  if(!SET.vib)return;
+  const arr=Array.isArray(p)?p:[p],tot=arr.reduce((a,b,i)=>i%2?a:a+b,0),sc=tot*VS[SET.vs];
+  const hf=window.TGW&&TGW.HapticFeedback;
+  if(hf){try{if(arr.length>1)hf.notificationOccurred(sc>=60?"success":"warning");else hf.impactOccurred(sc<14?"light":sc<30?"medium":sc<60?"heavy":"rigid");return}catch(e){}}
+  if(navigator.vibrate){try{navigator.vibrate(arr.map(x=>Math.round(x*VS[SET.vs])));return}catch(e){}}
+  if(IOS){const n=performance.now();if(n-hapT<30)return;hapT=n;let t=0;arr.forEach((x,i)=>{if(i%2===0)setTimeout(iosTick,t);t+=x})}
+}
+function vibTap(){const n=performance.now();if(n-tapHapT<55)return;tapHapT=n;vib(10)}
 function plan(){
   const left=MAXTP-S.tp,want=stepMode==="max"?left:Math.min(stepMode,left);
   let n=0,c=0;
@@ -1330,13 +1459,13 @@ function msCheck(){const lv=lvl();MS.forEach((m,i)=>{if(lv>=m&&!S.ms.includes(m)
 function goalText(){
   const lv=lvl(),nm=MS.find(m=>m>lv);
   if(nm)return "Цель: "+nm+" ур. - "+(nm===BOSS[0].at?"первый босс":"награда")+" (ещё "+(nm-lv)+")";
-  if(lv<RBMIN){const g=Math.floor(Math.pow(RBMIN/25,2));return "Перерождение с "+RBMIN+" ур.: ★ +"+g+", заработок +"+g*(10+2*B.starx)+"%"}
-  const g=gain();return "Перерождение: ★ +"+g+" (+"+g*(10+2*B.starx)+"%), цена "+fc(rbcost());
+  if(lv<RBMIN){return "Перерождение с "+RBMIN+" ур.: ★ +1, заработок +"+Math.round(SB()*100)+"%"}
+  const g=gain();return "Перерождение: ★ +"+g+" (+"+Math.round(SB()*100)+"%), цена "+fc(rbcost());
 }
 const PRE={quiet:{vol:.25,vib:false,vs:0,calm:false},color:{vol:.8,vib:true,vs:2,pal:"cherry",calm:false,full:false},eco:{vol:.3,vib:false,calm:true,pal:"night"}};
 function saveSet(){try{localStorage.setItem("tapnyam_set",JSON.stringify(SET))}catch(e){}}
 function applySet(){
-  MUTE=SET.mute;if(MG)MG.gain.value=SET.vol*0.8;if(MUG)MUG.gain.value=SET.mvol*0.5;musSync();
+  MUTE=SET.mute;if(MG)MG.gain.value=SET.vol*0.8;if(MUG)MUG.gain.value=SET.mvol*0.5;if(CUG)CUG.gain.value=SET.vol*0.8;if(CMG)CMG.gain.value=SET.mvol;musSync();
   const b=document.body.classList;b.toggle("pal-cherry",SET.pal==="cherry");b.toggle("pal-night",SET.pal==="night");b.toggle("calm",!!SET.calm);
   sndUI();saveSet();
 }
@@ -1346,15 +1475,16 @@ $("sgb").innerHTML=`<div class="card prev"><div class="pvn" id="pvn"></div><div 
 <label class="sl"><span>Громкость <b id="s_vv"></b></span><input type="range" id="s_vol" min="0" max="100"></label>
 <label><span>Музыка на фоне</span><input type="checkbox" id="s_mus"></label>
 <label class="sl"><span>Громкость музыки <b id="s_mv"></b></span><input type="range" id="s_mvol" min="0" max="100"></label>
-<label><span>Вибрация (работает на Android)</span><input type="checkbox" id="s_vib"></label>
+<label><span>Вибрация (Android и iPhone)</span><input type="checkbox" id="s_vib"></label>
 <div class="seg" id="s_vs"><button data-v="0" type="button">Слабая</button><button data-v="1" type="button">Средняя</button><button data-v="2" type="button">Сильная</button></div></div>
+<h4 class="grp">Свои звуки</h4><div class="card srow"><div id="cs"></div><div class="csn">Загрузи mp3, m4a или wav: обычный звук этого действия перестанет играть. «Сбросить» возвращает стандартный.</div></div>
 <h4 class="grp">Оформление</h4><div class="card srow"><div class="seg" id="s_pal"><button data-p="forest" type="button">Лес</button><button data-p="cherry" type="button">Вишня</button><button data-p="night" type="button">Ночь</button></div>
 <label><span>Спокойные анимации</span><input type="checkbox" id="s_calm"></label>
 <label><span>Полные числа (без K/M/B)</span><input type="checkbox" id="s_full"></label></div>
 <h4 class="grp">Система</h4><div class="card srow"><button id="s_undo" class="alt" type="button">Вернуть как было</button><button id="s_reset" class="alt" type="button">Сбросить все данные</button></div>`;
 function sgSync(){
   $("s_snd").checked=!SET.mute;$("s_vol").value=Math.round(SET.vol*100);setT($("s_vv"),Math.round(SET.vol*100)+"%");
-  $("s_mus").checked=!!SET.mus;$("s_mvol").value=Math.round(SET.mvol*100);setT($("s_mv"),Math.round(SET.mvol*100)+"%");$("s_vib").checked=!!SET.vib;$("s_calm").checked=!!SET.calm;$("s_full").checked=!!SET.full;
+  $("s_mus").checked=!!SET.mus;$("s_mvol").value=Math.round(SET.mvol*100);setT($("s_mv"),Math.round(SET.mvol*100)+"%");$("s_vib").checked=!!SET.vib;if(typeof csDraw==="function")csDraw();$("s_calm").checked=!!SET.calm;$("s_full").checked=!!SET.full;
   document.querySelectorAll("#s_vs button").forEach(b=>b.classList.toggle("on",+b.dataset.v===SET.vs));
   document.querySelectorAll("#s_pal button").forEach(b=>b.classList.toggle("on",b.dataset.p===SET.pal));
   setT($("pvn"),fmt(12345678)+'<svg><use href="#candy"/></svg>');
